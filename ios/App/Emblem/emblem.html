@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no">
 <style>
 html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 #wrap{position:fixed;inset:0}
@@ -14,7 +14,7 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 <script>
 (function(){
 if(!window.THREE)return;
-const wrap=document.getElementById('wrap'),W=()=>wrap.clientWidth||innerWidth,H=()=>wrap.clientHeight||innerHeight;
+const wrap=document.getElementById('wrap');let SW=0,SH=0;const W=()=>SW||wrap.clientWidth||innerWidth,H=()=>SH||wrap.clientHeight||innerHeight;
 const r=new THREE.WebGLRenderer({antialias:true,alpha:true});
 r.setPixelRatio(Math.min(devicePixelRatio,2));r.setSize(W(),H());
 r.outputEncoding=THREE.sRGBEncoding;r.toneMapping=THREE.ACESFilmicToneMapping;r.toneMappingExposure=1;
@@ -219,6 +219,7 @@ clip();r.render(scene,cam);raf=0;if(!paused)kick();}
 let paused=false,raf=0,skip=0;const kick=()=>{if(!raf)raf=requestAnimationFrame(loop);};
 window.EMB={
  drop(){if(paused)return;t0=performance.now();},
+ size(w,h){if(w===SW&&h===SH)return;SW=w;SH=h;fit();kick();},
  look(x,y){hov=x!==null;if(hov){cxp=x;cyp=y;}},
  pause(p){if(p===paused)return;paused=p;if(p)t0=Math.min(t0,performance.now()-T0*1000);kick();}
 };

@@ -144,7 +144,7 @@ struct WeatherScene: View {
             if box.height > 0 {
                 // квадрат эмблемы: шестерня стоит на холме правее текста, тень падает на траву
                 let s = box.height * 1.02
-                EmblemView(paused: paused, low: low)
+                EmblemView(paused: paused, low: low, side: s)
                     .frame(width: s, height: s)
                     .position(x: box.width * 0.75, y: box.height - 16 - s * 0.43)
                     .allowsHitTesting(false)
@@ -234,6 +234,7 @@ enum Emblem {
 private struct EmblemView: UIViewRepresentable {
     let paused: Bool
     let low: Bool
+    let side: CGFloat                    // сторона квадрата в точках — страница рисует ровно его
 
     func makeUIView(context: Context) -> WKWebView {
         let w = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
@@ -241,6 +242,7 @@ private struct EmblemView: UIViewRepresentable {
         w.backgroundColor = .clear
         w.scrollView.backgroundColor = .clear
         w.scrollView.isScrollEnabled = false
+        w.scrollView.contentInsetAdjustmentBehavior = .never
         w.isUserInteractionEnabled = false               // касания — сцене под ней
         w.navigationDelegate = context.coordinator
         if let url = Bundle.main.url(forResource: "emblem", withExtension: "html") {
@@ -257,9 +259,10 @@ private struct EmblemView: UIViewRepresentable {
 
     func updateUIView(_ w: WKWebView, context: Context) {
         let c = context.coordinator
-        guard c.paused != paused || c.low != low else { return }
+        guard c.paused != paused || c.low != low || c.side != side else { return }
         c.paused = paused
         c.low = low
+        c.side = side
         c.push(w)
     }
 
@@ -268,6 +271,7 @@ private struct EmblemView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
         var paused = false, low = false, loaded = false
+        var side: CGFloat = 0
         var lean = CGSize.zero
         var tilt: AnyCancellable?
 
@@ -280,7 +284,8 @@ private struct EmblemView: UIViewRepresentable {
             guard loaded else { return }
             let look = abs(lean.width) + abs(lean.height) < 0.08 ? "EMB.look(null)"
                 : "EMB.look(\(Double(lean.width) * 1.3),\(0.2 - Double(lean.height) * 1.3))"
-            w.evaluateJavaScript("if(window.EMB){EMB.low=\(low);EMB.pause(\(paused));\(look)}", completionHandler: nil)
+            w.evaluateJavaScript("if(window.EMB){EMB.size(\(Double(side)),\(Double(side)));EMB.low=\(low);EMB.pause(\(paused));\(look)}",
+                                 completionHandler: nil)
         }
     }
 }
