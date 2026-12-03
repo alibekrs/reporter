@@ -1,9 +1,10 @@
-import AVFoundation
+import Combine
 import SwiftUI
+import WebKit
 
-// ── карточка погоды на главной: сакура по дате, погода, время суток, праздники и мелкие живые детали ──
-// Дерево рисуется в картинку (в фоне) и каждый кадр только наклоняется по ветру. Всё остальное — капли, листья,
-// птицы, звёзды — считается по времени, без хранимого состояния: анимация лёгкая и стоит, когда главная не на экране.
+// ── карточка погоды на главной: эмблема at0m_RS, погода, время суток, праздники и мелкие живые детали ──
+// Сцена — два слоя Canvas: небо и земля под эмблемой, дождь и снег над ней. Эмблема — 3D-страница (three.js из
+// приложения) в прозрачном WKWebView. Всё в Canvas считается по времени, без хранимого состояния.
 
 /// Сакура по дате: почки, цветение, зелень, жёлтая осень, голые ветки — день за днём, а не сменой сезона.
 struct Stage: Equatable, Sendable {
@@ -86,25 +87,12 @@ struct Look {
         let k = (0.42 + 0.58 * light) * (s.kind == .storm || s.kind == .hail ? 0.72 : 1)
         tone = CGFloat((k * 20).rounded() / 20)
     }
-
-    /// Птица на ветке: весной зарянка, зимой снегирь; ночью и в дождь — нет.
-    func bird(_ s: Weather.Sky) -> Int {
-        guard light > 0.5, !wet else { return 0 }
-        if spring { return 1 }
-        if winterish && s.kind != .snow { return 2 }
-        return 0
-    }
 }
 
 /// Цвет с затемнением: ночью и в грозу дерево и земля темнее.
 private func toned(_ hex: UInt32, _ k: CGFloat, _ alpha: Double = 1) -> Color {
     Color(red: Double((hex >> 16) & 255) / 255 * Double(k), green: Double((hex >> 8) & 255) / 255 * Double(k),
           blue: Double(hex & 255) / 255 * Double(k), opacity: alpha)
-}
-
-private func cgTone(_ hex: UInt32, _ k: CGFloat, _ alpha: CGFloat = 1) -> CGColor {
-    CGColor(red: CGFloat((hex >> 16) & 255) / 255 * k, green: CGFloat((hex >> 8) & 255) / 255 * k,
-            blue: CGFloat(hex & 255) / 255 * k, alpha: alpha)
 }
 
 private func rgb(_ hex: UInt32) -> (Double, Double, Double) {
@@ -121,281 +109,13 @@ private func oval(_ x: CGFloat, _ y: CGFloat, _ rx: CGFloat, _ ry: CGFloat) -> P
     Path(ellipseIn: CGRect(x: x - rx, y: y - ry, width: rx * 2, height: ry * 2))
 }
 
-// ── сакура: ветви по зерну — одно и то же дерево при каждом запуске ─────────
-struct Sakura: Sendable {
-    struct Seg: Sendable { let a: CGPoint, m: CGPoint, b: CGPoint; let width: CGFloat; let depth: Int }
-    struct Ice: Sendable { let p: CGPoint; let l: CGFloat }
-    /// Координаты от основания ствола (0, 0), вверх — минус.
-    let segs: [Seg]
-    let tips: [CGPoint]
-    let minX: CGFloat, maxX: CGFloat, minY: CGFloat
-    let garland: [CGPoint]           // нижний край кроны — гирлянда
-    let lantern: CGPoint             // фонарик и паутинка
-    let perch: CGPoint               // птичка, ленточка 8 Марта
-    let balloon: CGPoint             // шарики на день рождения
-    let ice: [Ice]                   // сосульки
-    let climb: [CGPoint]             // путь белки: ствол и ветка
-
-    init(height h: CGFloat) {
-        var seed: UInt64 = 7
-        func r() -> CGFloat {
-            seed = (seed * 16807) % 2147483647
-            return CGFloat(seed) / 2147483647
-        }
-        var segs: [Seg] = [], tips: [CGPoint] = []
-        func branch(_ p: CGPoint, _ ang: CGFloat, _ len: CGFloat, _ wd: CGFloat, _ d: Int) {
-            let bend = (r() - 0.5) * 0.5
-            let e = CGPoint(x: p.x + cos(ang) * len, y: p.y + sin(ang) * len)
-            let m = CGPoint(x: p.x + cos(ang + bend) * len * 0.5, y: p.y + sin(ang + bend) * len * 0.5)
-            segs.append(Seg(a: p, m: m, b: e, width: wd, depth: d))
-            if d >= 6 || len < 6 {
-                tips.append(e)
-                return
-            }
-            let n = d < 2 ? 2 : 2 + (r() < 0.45 ? 1 : 0)
-            for i in 0..<n {
-                let spread = (d == 0 ? 0.4 : 0.45) + r() * 0.25
-                var a = ang + (n == 2 ? (i == 1 ? spread : -spread) : CGFloat(i - 1) * spread) + (r() - 0.5) * 0.25
-                if d > 1 { a += a < -.pi / 2 ? -0.08 : 0.08 }      // сакура раскидистая: ветви в стороны
-                a = min(max(a, -.pi + 0.3), -0.3)                    // но не свисают вниз — крона куполом
-                branch(e, a, len * (0.64 + r() * 0.12), wd * 0.64, d + 1)
-            }
-        }
-        branch(.zero, -.pi / 2 + 0.05, h * 0.3, 15, 0)
-        self.segs = segs
-        self.tips = tips
-        let xs = tips.map(\.x)
-        minX = xs.min() ?? 0
-        maxX = xs.max() ?? 0
-        minY = tips.map(\.y).min() ?? 0
-        var bins = [CGPoint?](repeating: nil, count: 14)
-        for t in tips {
-            let i = min(13, Int((t.x - minX) / max(1, maxX - minX) * 14))
-            if bins[i] == nil || t.y > bins[i]!.y { bins[i] = t }
-        }
-        garland = bins.compactMap { $0.map { CGPoint(x: $0.x, y: $0.y - 6) } }
-        let d2 = segs.filter { $0.depth == 2 }.min { $0.b.x < $1.b.x }
-        lantern = d2?.b ?? CGPoint(x: -h * 0.3, y: -h * 0.6)
-        let d3 = segs.filter { $0.depth == 3 }.min { abs($0.b.x + h * 0.36) < abs($1.b.x + h * 0.36) }
-        perch = d3?.b ?? lantern
-        balloon = tips.min { abs($0.x - h * 0.36) + abs($0.y + h * 0.54) < abs($1.x - h * 0.36) + abs($1.y + h * 0.54) } ?? .zero
-        var ice: [Ice] = []
-        for s in segs where (1...3).contains(s.depth) {
-            for t in [0.35, 0.65] as [CGFloat] {
-                let x = s.a.x + (s.b.x - s.a.x) * t
-                ice.append(Ice(p: CGPoint(x: x, y: s.a.y + (s.b.y - s.a.y) * t + s.width * 0.5),
-                               l: 7 + (x * 7.3).truncatingRemainder(dividingBy: 8).magnitude))
-            }
-        }
-        let every = max(1, Int((Double(ice.count) / 16).rounded(.up)))
-        self.ice = ice.enumerated().filter { $0.offset % every == 0 }.map(\.element)
-        let one = segs.first { $0.depth == 1 && $0.b.x > 0 } ?? segs[min(1, segs.count - 1)]
-        let two = segs.first { $0.depth == 2 && abs($0.a.x - one.b.x) < 0.01 && abs($0.a.y - one.b.y) < 0.01 } ?? one
-        climb = [.zero, segs[0].b, one.b, two.b]
-    }
-
-    @MainActor private static var shapes: [Int: Sakura] = [:]
-    @MainActor private static var images: [String: UIImage] = [:]
-
-    @MainActor static func shape(_ h: CGFloat) -> Sakura {
-        let key = Int(h.rounded())
-        if let s = shapes[key] { return s }
-        let s = Sakura(height: CGFloat(key))
-        shapes[key] = s
-        return s
-    }
-
-    /// Ключ картинки дерева: меняется с датой (крона), светом (тон), снегом и инеем.
-    static func key(_ l: Look, size: CGSize, scale: CGFloat) -> String {
-        "\(l.stage.key)-\(l.tone)-\(l.snowBranches)-\(l.rime)-\(Int(size.width))x\(Int(size.height))@\(scale)"
-    }
-
-    /// Дерево целиком картинкой размером с карточку. Рисуется в фоне: тысячи цветков — десятки миллисекунд.
-    @MainActor static func image(_ l: Look, size: CGSize, scale: CGFloat) async -> UIImage {
-        let key = Self.key(l, size: size, scale: scale)
-        if let img = images[key] { return img }
-        let tree = shape(size.height * 0.84)
-        let stage = l.stage, tone = l.tone, snow = l.snowBranches, rime = l.rime
-        let img = await Task.detached(priority: .userInitiated) {
-            Self.render(tree, stage, tone: tone, snow: snow, rime: rime, size: size, scale: scale)
-        }.value
-        if images.count > 6 { images.removeAll() }
-        images[key] = img
-        return img
-    }
-
-    nonisolated private static func render(_ tree: Sakura, _ st: Stage, tone k: CGFloat, snow: Bool, rime: Bool,
-                                           size: CGSize, scale: CGFloat) -> UIImage {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = false
-        return UIGraphicsImageRenderer(size: size, format: format).image { rc in
-            let c = rc.cgContext
-            c.translateBy(x: size.width * 0.62, y: size.height - 20)
-            var seed: UInt64 = 11
-            func r() -> CGFloat {
-                seed = (seed * 16807) % 2147483647
-                return CGFloat(seed) / 2147483647
-            }
-            // лёгкая тень под гроздьями — крона объёмная
-            if st.cover > 0.3 {
-                let base: UInt32 = st.mode == .flower ? 0xE889AD : st.key == "oct" || st.key == "nov1" ? 0x8F2F1B : 0x1D4D21
-                let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                   colors: [cgTone(base, k, 0.22), cgTone(base, k, 0)] as CFArray, locations: [0, 1])!
-                for t in tree.tips {
-                    let p = CGPoint(x: t.x, y: t.y + 6)
-                    c.drawRadialGradient(g, startCenter: p, startRadius: 2, endCenter: p, endRadius: 16, options: [])
-                }
-            }
-            // ветви: тёмная кора с бликом слева; зимой сверху лежит снег, морозным утром — иней
-            c.setLineCap(.round)
-            for s in tree.segs {
-                c.setStrokeColor(cgTone(0x3E2C28, k))
-                c.setLineWidth(s.width)
-                c.move(to: s.a); c.addQuadCurve(to: s.b, control: s.m); c.strokePath()
-                if s.width > 2.5 {
-                    let dx = s.width * 0.25
-                    c.setStrokeColor(cgTone(0x7A5A4E, k))
-                    c.setLineWidth(s.width * 0.28)
-                    c.move(to: CGPoint(x: s.a.x - dx, y: s.a.y))
-                    c.addQuadCurve(to: CGPoint(x: s.b.x - dx * 0.8, y: s.b.y), control: CGPoint(x: s.m.x - dx, y: s.m.y))
-                    c.strokePath()
-                }
-                if snow && s.depth > 0 {
-                    c.setStrokeColor(cgTone(0xFFFFFF, max(0.75, k)))
-                    c.setLineWidth(max(1.6, s.width * 0.45))
-                    c.move(to: CGPoint(x: s.a.x, y: s.a.y - s.width * 0.45))
-                    c.addQuadCurve(to: CGPoint(x: s.b.x, y: s.b.y - s.width * 0.4),
-                                   control: CGPoint(x: s.m.x, y: s.m.y - s.width * 0.5))
-                    c.strokePath()
-                }
-                if rime && s.depth > 1 {
-                    c.setStrokeColor(CGColor(red: 0.92, green: 0.96, blue: 1, alpha: 0.85))
-                    c.setLineWidth(0.8)
-                    for q in 0..<4 {
-                        let t = (CGFloat(q) + 0.5) / 4
-                        let x = s.a.x + (s.b.x - s.a.x) * t, y = s.a.y + (s.b.y - s.a.y) * t
-                        c.move(to: CGPoint(x: x, y: y))
-                        c.addLine(to: CGPoint(x: x + (r() - 0.5) * 6, y: y - 2 - r() * 4))
-                        c.strokePath()
-                    }
-                }
-            }
-            guard st.cover > 0, !st.cols.isEmpty else { return }
-            // цветы, почки и листья гроздьями на концах и по ветвям; во втором проходе верх грозди светлее
-            let spots = tree.tips + tree.segs.filter { $0.depth >= 2 }.flatMap { [$0.m, $0.b] }
-            let many = st.mode == .flower ? 7 : st.mode == .mix ? 6 : st.mode == .bud ? 3 : 5
-            for pass in 0..<2 {
-                for t in spots {
-                    for _ in 0..<many {
-                        let x = t.x + (r() - 0.5) * 30, y = t.y + (r() - 0.6) * 22
-                        let keep = r() < st.cover
-                        let pick = st.cols[Int(r() * CGFloat(st.cols.count)) % st.cols.count]
-                        let fl = r()
-                        guard keep else { continue }
-                        let lit = pass == 1 && y < t.y
-                        if st.mode == .bud {
-                            c.setFillColor(cgTone(pick, k))
-                            let s = 1.4 + fl * 1.3
-                            c.fillEllipse(in: CGRect(x: x - s, y: y - s, width: s * 2, height: s * 2))
-                        } else if st.mode == .flower || (st.mode == .mix && fl < 0.35) {
-                            let cols = st.mode == .flower ? st.cols : st.flowers
-                            c.setFillColor(cgTone(lit ? 0xFFF4F8 : cols[Int(fl * 97) % cols.count], k))
-                            let s = 3.2 + fl * 2.2
-                            for p in 0..<5 {
-                                let a = CGFloat(p) * 1.2566 + x
-                                c.saveGState()
-                                c.translateBy(x: x + cos(a) * s * 0.55, y: y + sin(a) * s * 0.55)
-                                c.rotate(by: a)
-                                c.fillEllipse(in: CGRect(x: -s * 0.55, y: -s * 0.4, width: s * 1.1, height: s * 0.8))
-                                c.restoreGState()
-                            }
-                            c.setFillColor(cgTone(0xD9567F, k))
-                            c.fillEllipse(in: CGRect(x: x - s * 0.22, y: y - s * 0.22, width: s * 0.44, height: s * 0.44))
-                        } else {
-                            if lit {
-                                let p = rgb(pick), m = mix(p, (1, 1, 1), 0.3)
-                                c.setFillColor(CGColor(red: m.0 * k, green: m.1 * k, blue: m.2 * k, alpha: 1))
-                            } else {
-                                c.setFillColor(cgTone(pick, k))
-                            }
-                            let rx = 4.2 + fl * 2, ry = 2.2 + fl
-                            c.saveGState()
-                            c.translateBy(x: x, y: y)
-                            c.rotate(by: fl * 9)
-                            c.fillEllipse(in: CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2))
-                            c.restoreGState()
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// Касания сцены и вспышки молнии. Не @State: кадр читает их сам, TimelineView и так перерисовывает каждый кадр.
 final class SceneFX: @unchecked Sendable {
     static let shared = SceneFX()
     var lean = CGSize.zero               // наклон телефона — объём
-    var shakeAt = -100.0                 // дерево встряхнули: касание или «потянуть главную»
-    var strong = false
-    var birdAt = -100.0                  // птичка улетела
     var winkAt = -100.0                  // луна подмигнула
     var moonTaps: [Double] = []
     var flash = -1                       // номер последней вспышки — вибрация один раз на вспышку
-
-    func shake(strong: Bool) {
-        shakeAt = Date().timeIntervalSince1970
-        self.strong = strong
-    }
-}
-
-/// Тихий звук касания дерева: шорох дождя или птичка. Играет как «окружение» — в беззвучном режиме молчит.
-@MainActor
-enum TreeSound {
-    private static let engine = AVAudioEngine()
-    private static let player = AVAudioPlayerNode()
-    private static var ready = false
-    private static let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
-
-    static func play(rain: Bool) {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-        try? session.setActive(true)
-        if !ready {
-            engine.attach(player)
-            engine.connect(player, to: engine.mainMixerNode, format: format)
-            ready = true
-        }
-        if !engine.isRunning { try? engine.start() }
-        guard engine.isRunning, let buf = buffer(rain) else { return }
-        player.scheduleBuffer(buf, at: nil, options: .interrupts)
-        player.play()
-    }
-
-    private static func buffer(_ rain: Bool) -> AVAudioPCMBuffer? {
-        let rate = 44100.0, len = AVAudioFrameCount(rate * (rain ? 1.4 : 0.6))
-        guard let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: len), let ch = b.floatChannelData?[0] else { return nil }
-        b.frameLength = len
-        var low: Float = 0
-        for i in 0..<Int(len) {
-            let t = Double(i) / rate
-            if rain {
-                // шум, сглаженный до шороха, с редкими каплями; нарастает и затихает
-                let n = Float.random(in: -1...1) * (Float.random(in: 0...1) < 0.02 ? 1 : 0.35)
-                low += (n - low) * 0.35
-                let env = Float(min(t / 0.15, 1) * max(0, 1 - (t - 0.15) / 1.25))
-                ch[i] = low * env * 0.25
-            } else {
-                // три коротких «чирика»: тон вверх и вниз
-                let k = Int(t / 0.16), u = t - Double(k) * 0.16
-                guard k < 3, u < 0.11 else { ch[i] = 0; continue }
-                let f = u < 0.05 ? 2700 + u / 0.05 * 900 : 3600 - (u - 0.05) / 0.06 * 1100
-                ch[i] = Float(sin(2 * .pi * f * u) * 0.06 * (1 - t / 0.6))
-            }
-        }
-        return b
-    }
 }
 
 // ── сцена ───────────────────────────────────────────────────────────────────
@@ -404,9 +124,6 @@ struct WeatherScene: View {
     let active: Bool
     var bday = false
     @State private var size = CGSize.zero
-    @State private var tree: UIImage?
-    @State private var treeKey = ""
-    @Environment(\.displayScale) private var scale
 
     #if DEBUG
     /// Тур: кадр стоит — симулятор не тратит силы на анимацию и снимок сцены одинаков.
@@ -416,42 +133,32 @@ struct WeatherScene: View {
     #endif
 
     var body: some View {
-        // всё нужное кадру — здесь, в body: состояние, прочитанное только внутри Canvas, перерисовку не вызывает
-        let sky = self.sky, img = tree, box = size, fx = SceneFX.shared, party = bday || sky.bday
-        let shape: Sakura? = box.height > 0 ? Sakura.shape(box.height * 0.84) : nil
-        let low = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let box = size, low = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let paused = !active || Motion.reduced || frozen
         let frost: Path? = sky.temp <= -15 && box.width > 0 ? Self.frost(box) : nil
-        let rare = frozen
-        TimelineView(.animation(minimumInterval: low ? 1.0 / 30 : 1.0 / 60, paused: !active || Motion.reduced || frozen)) { tl in
-            Canvas { ctx, sz in
-                ScenePainter(sky: sky, look: Look(sky, sky.fixed ?? tl.date), tree: img, shape: shape, frost: frost,
-                             t: tl.date.timeIntervalSince1970.truncatingRemainder(dividingBy: 3600),
-                             now: tl.date.timeIntervalSince1970, fx: fx, bday: party, low: low, rare: rare)
-                    .draw(&ctx, sz)
+        let layer = { (front: Bool) in
+            SceneLayer(sky: sky, front: front, frost: frost, party: bday || sky.bday, low: low, rare: frozen, paused: paused)
+        }
+        ZStack(alignment: .topLeading) {
+            layer(false)
+            if box.height > 0 {
+                // квадрат эмблемы: шестерня стоит на холме правее текста, тень падает на траву
+                let s = box.height * 1.02
+                EmblemView(paused: paused, low: low)
+                    .frame(width: s, height: s)
+                    .position(x: box.width * 0.75, y: box.height - 16 - s * 0.43)
+                    .allowsHitTesting(false)
             }
+            layer(true)
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        // картинка дерева меняется с датой, светом, снегом; проверяем раз в минуту — сумерки тоже доходят до дерева
-        .task(id: "\(Int(box.width))x\(Int(box.height))-\(scale)-\(sky.kind)-\(sky.temp)-\(sky.fixed?.timeIntervalSince1970 ?? 0)") {
-            guard box.width > 0, box.height > 0 else { return }
-            while !Task.isCancelled {
-                let look = Look(sky, sky.date)
-                let key = Sakura.key(look, size: box, scale: scale)
-                if key != treeKey {
-                    tree = await Sakura.image(look, size: box, scale: scale)
-                    treeKey = key
-                }
-                if sky.fixed != nil { return }
-                try? await Task.sleep(for: .seconds(60))
-            }
-        }
-        .onReceive(Tilt.shared.$lean) { fx.lean = $0 }
+        .onReceive(Tilt.shared.$lean) { SceneFX.shared.lean = $0 }
         .contentShape(Rectangle())
         .onTapGesture(coordinateSpace: .local) { p in tapped(p, box) }
         .accessibilityHidden(true)
     }
 
-    /// Касание: луна (5 раз — подмигнёт) или дерево (встряхнуть, спугнуть птичку, тихий звук).
+    /// Касание: луна (5 раз — подмигнёт) или эмблема (падает заново).
     private func tapped(_ p: CGPoint, _ box: CGSize) {
         let fx = SceneFX.shared, now = Date().timeIntervalSince1970, look = Look(sky, sky.date)
         if let m = ScenePainter.moon(sky, look, box), hypot(p.x - m.x, p.y - m.y) < 26 {
@@ -462,10 +169,7 @@ struct WeatherScene: View {
             }
             return
         }
-        guard p.x > box.width * 0.58 else { return }
-        fx.shake(strong: false)
-        if look.bird(sky) > 0 { fx.birdAt = now }
-        TreeSound.play(rain: sky.wet || sky.after)
+        if p.x > box.width * 0.5 { Emblem.drop() }
     }
 
     /// Узор инея по углам карточки — веточки-папоротники; один раз на размер.
@@ -497,11 +201,94 @@ struct WeatherScene: View {
     }
 }
 
+/// Один слой сцены: под эмблемой (небо, холмы, звери) или над ней (дождь, снег, туман, иней).
+private struct SceneLayer: View {
+    let sky: Weather.Sky
+    let front: Bool
+    let frost: Path?
+    let party: Bool
+    let low: Bool
+    let rare: Bool
+    let paused: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: low ? 1.0 / 30 : 1.0 / 60, paused: paused)) { tl in
+            Canvas { ctx, sz in
+                ScenePainter(sky: sky, look: Look(sky, sky.fixed ?? tl.date), front: front, frost: frost,
+                             t: tl.date.timeIntervalSince1970.truncatingRemainder(dividingBy: 3600),
+                             now: tl.date.timeIntervalSince1970, fx: SceneFX.shared, bday: party, low: low, rare: rare)
+                    .draw(&ctx, sz)
+            }
+        }
+    }
+}
+
+// ── эмблема: 3D-страница из приложения (Emblem/emblem.html + three.js), фон прозрачный ──
+@MainActor
+enum Emblem {
+    fileprivate static weak var web: WKWebView?
+    /// Падает заново: касание карточки или «потянуть главную».
+    static func drop() { web?.evaluateJavaScript("window.EMB&&EMB.drop()", completionHandler: nil) }
+}
+
+private struct EmblemView: UIViewRepresentable {
+    let paused: Bool
+    let low: Bool
+
+    func makeUIView(context: Context) -> WKWebView {
+        let w = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.scrollView.backgroundColor = .clear
+        w.scrollView.isScrollEnabled = false
+        w.isUserInteractionEnabled = false               // касания — сцене под ней
+        w.navigationDelegate = context.coordinator
+        if let url = Bundle.main.url(forResource: "emblem", withExtension: "html") {
+            w.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        }
+        // взгляд черепа — за наклоном телефона; без наклона он сам поглядывает по сторонам
+        context.coordinator.tilt = Tilt.shared.$lean.sink { [weak w, weak c = context.coordinator] l in
+            c?.lean = l
+            if let w { c?.push(w) }
+        }
+        Emblem.web = w
+        return w
+    }
+
+    func updateUIView(_ w: WKWebView, context: Context) {
+        let c = context.coordinator
+        guard c.paused != paused || c.low != low else { return }
+        c.paused = paused
+        c.low = low
+        c.push(w)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var paused = false, low = false, loaded = false
+        var lean = CGSize.zero
+        var tilt: AnyCancellable?
+
+        func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
+            loaded = true
+            push(w)
+        }
+
+        func push(_ w: WKWebView) {
+            guard loaded else { return }
+            let look = abs(lean.width) + abs(lean.height) < 0.08 ? "EMB.look(null)"
+                : "EMB.look(\(Double(lean.width) * 1.3),\(0.2 - Double(lean.height) * 1.3))"
+            w.evaluateJavaScript("if(window.EMB){EMB.low=\(low);EMB.pause(\(paused));\(look)}", completionHandler: nil)
+        }
+    }
+}
+
 private struct ScenePainter {
     let sky: Weather.Sky
     let look: Look
-    let tree: UIImage?
-    let shape: Sakura?
+    let front: Bool                      // слой над эмблемой
     let frost: Path?
     let t: Double                        // секунды в пределах часа — для частиц
     let now: Double                      // время касаний
@@ -538,14 +325,8 @@ private struct ScenePainter {
             c.translateBy(x: -lean.width * amt, y: -lean.height * amt * 0.5)
             return c
         }
-        let since = now - fx.shakeAt
-        let shake = max(0, (fx.strong ? 1.3 : 1) - since * 1.1)
-        let g = w / 20
-        let sway = (sin(tt * (0.9 + g)) * 0.6 + sin(tt * 2.3) * 0.25) * g * 12 + g * 9 + sin(tt * 24) * CGFloat(shake) * 9
-        let kk = -sway / (H * 0.9)
-        /// Точка дерева (от основания) на экране с наклоном по ветру.
-        func onTree(_ p: CGPoint) -> CGPoint { CGPoint(x: bx + p.x + kk * p.y, y: by + p.y) }
 
+        if !front {
         // ── небо: ночь ↔ день, у восхода и заката розово-оранжевое
         let dayCols: (UInt32, UInt32) = sky.after && !sky.wet ? (0x7CC0F0, 0xDBEEFB) : { () -> (UInt32, UInt32) in
             switch kind {
@@ -627,7 +408,6 @@ private struct ScenePainter {
                 sk.fill(wing, with: .color(Color(hex: 0xF8FAFC)))
             }
         }
-        var sunX: CGFloat?
         if look.clearish && L > 0.05 {
             let p = CGFloat(max(0, min(1, (look.hour - sky.sunrise) / (sky.sunset - sky.sunrise))))
             // правая половина: слева текст, низкое утреннее солнце его закрывало
@@ -642,7 +422,6 @@ private struct ScenePainter {
             }
             s.stroke(rays, with: .color(Color(hex: 0xFDE047).opacity(0.7)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
             s.fill(oval(x, y, 18, 18), with: .color(color(mix(rgb(0xFDE047), rgb(0xFB923C), Double(dusk) * 0.8))))
-            sunX = x
         }
         if let m = Self.moon(sky, look, size) {
             var s = sk
@@ -772,21 +551,6 @@ private struct ScenePainter {
             }
             for (i, p) in paths.enumerated() { gr.fill(p, with: .color(tc(Stage.autumn[i]))) }
         }
-        if look.summer && kind == .clear && !sky.after && L > 0.6 {
-            for i in 0..<14 {
-                let fi = CGFloat(i)
-                let x = W * (0.3 + (fi * 0.618).truncatingRemainder(dividingBy: 1) * 0.62) + sway * 0.3 + sin(tt * 0.8 + fi) * 2
-                let y = hill(x) + 4 + (fi * 0.37).truncatingRemainder(dividingBy: 1) * 10
-                gr.fill(oval(x, y, 5 + CGFloat(i % 3), 1.8), with: .color(Color(red: 1, green: 0.98, blue: 0.78, opacity: 0.22 + 0.1 * sin(t * 1.3 + Double(i)))))
-            }
-        }
-        if let sx = sunX, look.clearish {
-            // тень дерева уходит от солнца, днём короткая, к вечеру длинная
-            let dir: CGFloat = bx - sx >= 0 ? 1 : -1
-            let p = CGFloat(max(0, min(1, (look.hour - sky.sunrise) / (sky.sunset - sky.sunrise))))
-            let len = 26 + (1 - sin(.pi * p)) * 80
-            gr.fill(oval(bx + dir * len * 0.55, by + 4, len * 0.62, 6), with: .color(.black.opacity(0.16 * L * (kind == .cloudy ? 0.45 : 1))))
-        }
         if (look.wet || sky.after) && !look.snowCover {
             let moon = Self.moon(sky, look, size)
             for (px, rx) in [(0.47, 22.0), (0.83, 17.0)] as [(CGFloat, CGFloat)] {
@@ -850,22 +614,13 @@ private struct ScenePainter {
             }
         }
         if look.snowCover && sky.temp <= -5 { drawSnowman(&gr, W * 0.87, hill(W * 0.87) + 5) }
-        if !look.wet && kind != .snow { drawCat(&gr, W * 0.77, hill(W * 0.77) + 3, tt, L) }
 
-        // ── дерево с украшениями и живностью
+        }
+        guard front else { return }
+
+        // ── перед эмблемой: кошка у её подножия, бабочки, светлячки, пух
         var tr = layer(8)
-        if let tree {
-            var c = tr
-            c.concatenate(CGAffineTransform(a: 1, b: 0, c: kk, d: 1, tx: -kk * by, ty: 0))
-            c.draw(Image(uiImage: tree), in: CGRect(origin: .zero, size: size))
-        }
-        if let shape {
-            var c = tr
-            c.translateBy(x: bx, y: by)
-            c.concatenate(CGAffineTransform(a: 1, b: 0, c: kk, d: 1, tx: 0, ty: 0))
-            decorate(&c, shape, tt, L)
-            fallingLeaves(&tr, shape, tt, onTree, hill, cut)
-        }
+        if !look.wet && kind != .snow { drawCat(&tr, W * 0.58, hill(W * 0.58) + 3, tt, L) }
         if look.summer && L > 0.5 && (kind == .clear || kind == .cloudy) && w < 10 {
             for (i, c) in ([0xFACC15, 0xFFFFFF, 0x60A5FA] as [UInt32]).enumerated() {
                 let fi = CGFloat(i)
@@ -1145,244 +900,6 @@ private struct ScenePainter {
         g.stroke(legs, with: .color(toned(0x3A2A1A, tone)), lineWidth: 1.2)
     }
 
-    // ── на ветках: сосульки, иней, капли, паутинка, гирлянда, фонарик, ленточка, шарики, птичка, белка
-    private func decorate(_ c: inout GraphicsContext, _ s: Sakura, _ tt: CGFloat, _ L: Double) {
-        let h = Self.h
-        if look.icicles {
-            for (i, ic) in s.ice.enumerated() {
-                var p = Path()
-                p.move(to: CGPoint(x: ic.p.x - 2.2, y: ic.p.y)); p.addLine(to: CGPoint(x: ic.p.x, y: ic.p.y + ic.l)); p.addLine(to: CGPoint(x: ic.p.x + 2.2, y: ic.p.y))
-                p.closeSubpath()
-                c.fill(p, with: .color(Color(red: 0.78, green: 0.89, blue: 1, opacity: 0.95)))
-                c.stroke(p, with: .color(Color(red: 0.35, green: 0.55, blue: 0.78, opacity: 0.7)), lineWidth: 0.7)
-                let ph = (tt * 0.6 + CGFloat(i) * 0.37).truncatingRemainder(dividingBy: 1)
-                c.fill(oval(ic.p.x, ic.p.y + ic.l + ph * ph * 60, 1.5, 1.5), with: .color(Color(red: 0.43, green: 0.67, blue: 0.92, opacity: Double(1 - ph))))
-            }
-        }
-        if look.rime {
-            for i in 0..<22 {
-                let t = s.tips[(i * 7) % s.tips.count], a = max(0, sin(tt * 3 + CGFloat(i) * 1.9))
-                c.fill(Path(CGRect(x: t.x - 0.8, y: t.y - 0.8, width: 1.6, height: 1.6)), with: .color(.white.opacity(Double(a))))
-            }
-        }
-        if sky.after && !sky.wet && L > 0.3 && look.stage.cover > 0.3 {
-            var p = Path()
-            for i in 0..<28 {
-                let t = s.tips[(i * 5) % s.tips.count], a = pow(max(0, sin(tt * 2.5 + CGFloat(i) * 1.3)), 3) * 3.2
-                p.move(to: CGPoint(x: t.x - a, y: t.y + 3)); p.addLine(to: CGPoint(x: t.x + a, y: t.y + 3))
-                p.move(to: CGPoint(x: t.x, y: t.y + 3 - a)); p.addLine(to: CGPoint(x: t.x, y: t.y + 3 + a))
-            }
-            c.stroke(p, with: .color(.white.opacity(0.95)), lineWidth: 0.8)
-        }
-        if look.autumn && look.hour >= 6 && look.hour <= 10.5 && !look.wet && L > 0.3 {
-            // паутинка с росой
-            let cx = s.lantern.x - 2, cy = s.lantern.y + 14
-            var web = Path()
-            for i in 0..<8 {
-                let a = CGFloat(i) * .pi / 4
-                web.move(to: CGPoint(x: cx, y: cy)); web.addLine(to: CGPoint(x: cx + cos(a) * 10, y: cy + sin(a) * 10))
-            }
-            for rr in [3.5, 6.5, 9.5] as [CGFloat] {
-                web.move(to: CGPoint(x: cx + rr, y: cy))
-                for i in 1...8 { let a = CGFloat(i) * .pi / 4; web.addLine(to: CGPoint(x: cx + cos(a) * rr, y: cy + sin(a) * rr)) }
-            }
-            web.move(to: CGPoint(x: cx, y: cy - 10)); web.addLine(to: s.lantern)
-            c.stroke(web, with: .color(.white.opacity(0.6)), lineWidth: 0.5)
-            for i in 0..<8 {
-                let a = CGFloat(i) * .pi / 4 + 0.4
-                c.fill(oval(cx + cos(a) * 6.5, cy + sin(a) * 6.5, 0.9, 0.9), with: .color(.white.opacity(0.5 + 0.5 * sin(t * 3 + Double(i)))))
-            }
-        }
-        if look.newYear || look.friday {
-            // гирлянда: на Новый год разноцветная, в пятницу вечером — тёплая
-            let pts = s.garland
-            if pts.count > 1 {
-                var wire = Path()
-                wire.move(to: pts[0])
-                for i in 1..<pts.count {
-                    wire.addQuadCurve(to: pts[i], control: CGPoint(x: (pts[i - 1].x + pts[i].x) / 2, y: max(pts[i - 1].y, pts[i].y) + 7))
-                }
-                c.stroke(wire, with: .color(toned(0x2A2A2A, look.tone)), lineWidth: 0.8)
-                let ny: [UInt32] = [0xEF4444, 0xFACC15, 0x22C55E, 0x3B82F6, 0xEC4899]
-                for i in 0..<(pts.count * 2 - 1) {
-                    let a = pts[i / 2], b = pts[min(pts.count - 1, i / 2 + 1)], mid = i % 2 == 1
-                    let x = mid ? (a.x + b.x) / 2 : a.x, y = mid ? max(a.y, b.y) + 3.5 : a.y
-                    let hex = look.newYear ? ny[i % ny.count] : 0xFFE3A3, on = 0.55 + 0.45 * sin(t * 3 + Double(i) * 1.7)
-                    if L < 0.6 {
-                        c.fill(oval(x, y, 9, 9), with: .radialGradient(Gradient(colors: [toned(hex, 1, 0.5 * on), toned(hex, 1, 0)]),
-                                                                       center: CGPoint(x: x, y: y), startRadius: 0, endRadius: 9))
-                    }
-                    c.fill(oval(x, y + 1, 2.1, 2.1), with: .color(toned(hex, 1, 0.5 + 0.5 * on)))
-                }
-            }
-        }
-        if L < 0.35 {
-            // фонарик на ветке
-            let x = s.lantern.x + sin(tt * 1.3) * 2, y = s.lantern.y
-            var str = Path()
-            str.move(to: s.lantern); str.addLine(to: CGPoint(x: x, y: y + 12))
-            c.stroke(str, with: .color(Color(hex: 0x3A2A20)), lineWidth: 0.8)
-            c.fill(oval(x, y + 18, 30, 30), with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.67, blue: 0.31, opacity: 0.55), .clear]),
-                                                                   center: CGPoint(x: x, y: y + 18), startRadius: 1, endRadius: 30))
-            c.fill(oval(x, y + 18, 5, 6.5), with: .color(Color(hex: 0xFF8A3D)))
-            c.fill(oval(x, y + 18, 2.4, 4), with: .color(Color(hex: 0xFFD08A)))
-            c.fill(Path(CGRect(x: x - 3, y: y + 11, width: 6, height: 1.6)), with: .color(Color(hex: 0x5B2A12)))
-            c.fill(Path(CGRect(x: x - 3, y: y + 24, width: 6, height: 1.6)), with: .color(Color(hex: 0x5B2A12)))
-        }
-        if look.march8 {
-            // ленточка и веточка мимозы
-            let x = s.perch.x, y = s.perch.y
-            var bow = Path()
-            bow.move(to: CGPoint(x: x, y: y)); bow.addLine(to: CGPoint(x: x - 7, y: y - 4)); bow.addLine(to: CGPoint(x: x - 7, y: y + 4)); bow.closeSubpath()
-            bow.move(to: CGPoint(x: x, y: y)); bow.addLine(to: CGPoint(x: x + 7, y: y - 4)); bow.addLine(to: CGPoint(x: x + 7, y: y + 4)); bow.closeSubpath()
-            c.fill(bow, with: .color(Color(hex: 0xE11D48)))
-            var ends = Path()
-            ends.move(to: CGPoint(x: x - 1, y: y)); ends.addLine(to: CGPoint(x: x - 4, y: y + 11 + sin(tt * 2) * 1.5))
-            ends.move(to: CGPoint(x: x + 1, y: y)); ends.addLine(to: CGPoint(x: x + 3, y: y + 12 + sin(tt * 2 + 1) * 1.5))
-            c.stroke(ends, with: .color(Color(hex: 0xE11D48)), lineWidth: 1.6)
-            c.fill(oval(x, y, 1.8, 1.8), with: .color(Color(hex: 0xBE123C)))
-            var twig = Path()
-            twig.move(to: CGPoint(x: x + 4, y: y + 2)); twig.addLine(to: CGPoint(x: x + 12, y: y + 16))
-            c.stroke(twig, with: .color(toned(0x4D7C2A, look.tone)), lineWidth: 1)
-            for i in 0..<9 {
-                c.fill(oval(x + 6 + CGFloat(i % 3) * 3, y + 6 + CGFloat(i / 3) * 3.5, 1.8, 1.8), with: .color(toned(i % 2 == 1 ? 0xFDE047 : 0xFACC15, look.tone)))
-            }
-        }
-        if bday {
-            // шарики на день рождения
-            let t0 = s.balloon
-            for (i, (hex, dx, dy)) in ([(0xEF4444, -10.0, -44.0), (0xFACC15, 9, -50), (0x3B82F6, 0, -36)] as [(UInt32, CGFloat, CGFloat)]).enumerated() {
-                let fi = CGFloat(i)
-                let x = t0.x + dx + sin(tt * 1.2 + fi) * 3, y = t0.y + dy + sin(tt * 1.7 + fi) * 2
-                var str = Path()
-                str.move(to: t0); str.addQuadCurve(to: CGPoint(x: x, y: y + 9), control: CGPoint(x: (t0.x + x) / 2 + 3, y: (t0.y + y) / 2))
-                c.stroke(str, with: .color(.white.opacity(0.8)), lineWidth: 0.7)
-                c.fill(oval(x, y, 7, 9), with: .color(Color(hex: hex)))
-                c.fill(oval(x - 2.4, y - 3, 1.6, 2.6), with: .color(.white.opacity(0.55)))
-            }
-        }
-        let bird = look.bird(sky)
-        if bird > 0 {
-            // птичка на ветке: весной зарянка, зимой снегирь; от касания улетает и через 10 с возвращается
-            let away = now - fx.birdAt
-            if away >= 0 && away < 10 {
-                if away < 2.2 { drawBird(&c, s.perch.x - CGFloat(away) * 90, s.perch.y - 4 - CGFloat(away) * 60, tt, bird == 2, true) }
-            } else {
-                drawBird(&c, s.perch.x, s.perch.y - 4 - abs(sin(tt * 2.2)) * 1.2, tt, bird == 2, false)
-            }
-        }
-        if look.winterish && L > 0.5 && !look.wet && sky.kind != .snow {
-            // белка пробегает по стволу на ветку и стряхивает снег
-            let period: CGFloat = rare ? 9 : 45, u = tt.truncatingRemainder(dividingBy: period)
-            if u < 4.5 {
-                func at(_ q: CGFloat) -> (CGPoint, CGFloat) {
-                    let path = s.climb, v = min(q / 3.5, 0.999) * CGFloat(path.count - 1), i = Int(v), f = v - CGFloat(i)
-                    let a = path[i], b = path[i + 1]
-                    return (CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f), atan2(b.y - a.y, b.x - a.x))
-                }
-                let (p, ang) = at(u)
-                var sq = c
-                sq.opacity = Double(max(0, min(1, 4.5 - u)))
-                sq.translateBy(x: p.x, y: p.y)
-                sq.rotate(by: .radians(Double(ang)))
-                let tone = look.tone
-                var tail = sq
-                tail.translateBy(x: -7, y: -6)
-                tail.rotate(by: .radians(Double(-0.5 + sin(tt * 12) * 0.15)))
-                tail.fill(oval(0, 0, 4, 7.5), with: .color(toned(0xC97A35, tone)))
-                var body = oval(0, -2.5, 6, 3.4)
-                body.addPath(oval(5.5, -4, 2.8, 2.8))
-                body.move(to: CGPoint(x: 5, y: -6.2)); body.addLine(to: CGPoint(x: 6, y: -9)); body.addLine(to: CGPoint(x: 7, y: -6))
-                sq.fill(body, with: .color(toned(0xB5651D, tone)))
-                sq.fill(oval(6.6, -4.6, 0.6, 0.6), with: .color(.black))
-                if look.snowBranches {
-                    var puff = Path()
-                    for j in 0..<6 {
-                        let s0 = CGFloat(j) * 0.55
-                        guard u > s0, s0 < 3.5 else { continue }
-                        let (q, _) = at(s0), fall = u - s0
-                        puff.addPath(oval(q.x + h(j, 80) * 6, q.y + 35 * fall + 40 * fall * fall, 1.6, 1.6))
-                    }
-                    c.fill(puff, with: .color(.white.opacity(0.9)))
-                }
-            }
-        }
-    }
-
-    private func drawBird(_ c: inout GraphicsContext, _ x: CGFloat, _ y: CGFloat, _ tt: CGFloat, _ finch: Bool, _ flying: Bool) {
-        var b = c
-        b.translateBy(x: x, y: y)
-        let tone = look.tone
-        var body = b
-        body.rotate(by: .radians(-0.2))
-        body.fill(oval(0, 0, 5.5, 3.8), with: .color(toned(finch ? 0x6B7280 : 0x8A5A3C, tone)))
-        b.fill(oval(-1.5, 1.2, finch ? 3.6 : 3, finch ? 2.8 : 2.4), with: .color(toned(finch ? 0xE0443A : 0xE8743B, tone)))
-        b.fill(oval(-4.8, -2.5, 2.8, 2.8), with: .color(toned(finch ? 0x1F2328 : 0x8A5A3C, tone)))
-        var beak = Path()
-        beak.move(to: CGPoint(x: -7.4, y: -2.6)); beak.addLine(to: CGPoint(x: -9.6, y: -2)); beak.addLine(to: CGPoint(x: -7.4, y: -1.6))
-        b.fill(beak, with: .color(finch ? Color(hex: 0x333333) : Color(hex: 0xF2C94C)))
-        b.fill(oval(-5.4, -3, 0.6, 0.6), with: .color(finch ? .white : .black))
-        var tail = Path()
-        tail.move(to: CGPoint(x: 4.5, y: -1)); tail.addLine(to: CGPoint(x: 10, y: -3.5)); tail.addLine(to: CGPoint(x: 9, y: 1))
-        if flying {
-            let f = sin(tt * 30) * 6
-            tail.move(to: CGPoint(x: 0, y: -1)); tail.addLine(to: CGPoint(x: 3, y: -5 - f)); tail.addLine(to: CGPoint(x: 6, y: -1))
-        }
-        b.fill(tail, with: .color(toned(finch ? 0x1F2328 : 0x6B4430, tone)))
-    }
-
-    // ── листья и лепестки слетают с веток и ложатся на землю; касание — горсть сразу
-    private func fallingLeaves(_ c: inout GraphicsContext, _ s: Sakura, _ tt: CGFloat,
-                               _ onTree: (CGPoint) -> CGPoint, _ hill: (CGFloat) -> CGFloat, _ cut: CGFloat) {
-        let st = look.stage, h = Self.h, w = CGFloat(min(sky.wind, 20)), tone = look.tone
-        guard !s.tips.isEmpty else { return }
-        let windy = w >= 14
-        let cols = st.falling
-        var rate: CGFloat = st.fall > 0 ? st.fall + w * 0.2 + (look.wet ? 0.6 : 0) : 0
-        if st.key == "summer" || st.key == "green1" { rate = w >= 8 ? w * 0.06 : 0 }
-        rate *= cut
-        func leaf(_ x: CGFloat, _ y: CGFloat, _ rot: CGFloat, _ hex: UInt32, _ a: Double, _ small: Bool, _ white: Bool) {
-            var l = c
-            l.translateBy(x: x, y: y)
-            l.rotate(by: .radians(Double(rot)))
-            let rx: CGFloat = small ? 3 : 4.6, ry: CGFloat = small ? 2.4 : 2.6
-            l.fill(oval(0, 0, rx, ry), with: .color(toned(hex, white ? max(0.75, tone) : tone, a)))
-        }
-        if !cols.isEmpty {
-            for i in 0..<min(40, Int(rate * 10)) {
-                let period = 8 + h(i, 4) * 4
-                let q = (tt + h(i, 5) * period) / period
-                let cycle = q.rounded(.down), u = (q - cycle) * period
-                let tip = s.tips[Int(h(i, Int(cycle) % 997 + 7) * CGFloat(s.tips.count)) % s.tips.count]
-                let p0 = onTree(tip), y0 = p0.y + h(i, 16) * 8
-                let vy = (22 + h(i, 6) * 18) * (windy ? 0.45 : 1), vx = w * (windy ? 7 : 4.5)
-                let land = max(0, (hill(p0.x + vx * 2) + 4 - y0) / vy)
-                let uf = min(u, land), a = h(i, 7) * 6
-                let x = p0.x + vx * uf + 8 * sin(2 * uf + a), y = y0 + vy * uf
-                let alpha = u > land ? max(0, 1 - (u - land) / 3) : 1
-                guard alpha > 0 else { continue }
-                leaf(x, y, u > land ? 0.3 : sin(a + (2 + h(i, 9) * 3) * u) * 1.2,
-                     cols[Int(h(i, 10) * CGFloat(cols.count)) % cols.count], Double(alpha), st.petal, false)
-            }
-        }
-        // касание дерева или «потянуть главную»: горсть листьев (зимой — снега) сразу
-        let since = CGFloat(now - fx.shakeAt)
-        let snowy = cols.isEmpty && look.snowBranches
-        if since >= 0 && since < 5 && (!cols.isEmpty && st.cover > 0 || snowy) {
-            let seed = Int(fx.shakeAt * 10) % 997
-            for i in 0..<(fx.strong ? 20 : 14) {
-                let tip = s.tips[Int(h(i, seed + 30) * CGFloat(s.tips.count)) % s.tips.count]
-                let p0 = onTree(tip), vy = 26 + h(i, seed + 31) * 22, vx = w * 4.5
-                let land = max(0, (hill(p0.x) + 4 - p0.y) / vy)
-                let uf = min(since, land), a = h(i, seed + 32) * 6
-                let alpha = since > land ? max(0, 1 - (since - land) / 3) : 1
-                guard alpha > 0 else { continue }
-                let hex = snowy ? 0xFFFFFF : cols[Int(h(i, seed + 33) * CGFloat(cols.count)) % cols.count]
-                leaf(p0.x + vx * uf + 8 * sin(2 * uf + a), p0.y + vy * uf, since > land ? 0.3 : sin(a + 3 * since) * 1.2,
-                     hex, Double(alpha), snowy || st.petal, snowy)
-            }
-        }
-    }
 }
 
 // ── карточка ────────────────────────────────────────────────────────────────
@@ -1391,7 +908,7 @@ struct WeatherCard: View {
     let city: String
     /// Высота — как у карточки недели отчёта.
     let height: CGFloat
-    /// Сегодня у кого-то день рождения — шарики на дереве и облако-сердечко.
+    /// Сегодня у кого-то день рождения — облако-сердечко.
     var bday = false
     let ask: () -> Void
     @Environment(\.pageActive) private var active

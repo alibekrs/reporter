@@ -481,8 +481,7 @@ extension HomeView {
                 pull.spinning = false
             }
             Task { await weather.load(force: true) }
-            SceneFX.shared.shake(strong: true)              // дерево в карточке погоды встряхивается
-            SceneFX.shared.birdAt = Date().timeIntervalSince1970
+            Emblem.drop()                                   // эмблема в карточке погоды падает заново
         }
     }
 
