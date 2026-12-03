@@ -143,10 +143,10 @@ struct WeatherScene: View {
             layer(false)
             if box.height > 0 {
                 // квадрат эмблемы: шестерня стоит на холме правее текста, тень падает на траву
-                let s = box.height * 1.02
+                let s = box.height * 0.94
                 EmblemView(paused: paused, low: low, side: s)
                     .frame(width: s, height: s)
-                    .position(x: box.width * 0.75, y: box.height - 16 - s * 0.43)
+                    .position(x: box.width * 0.77, y: box.height - 16 - s * 0.43)
                     .allowsHitTesting(false)
             }
             layer(true)
