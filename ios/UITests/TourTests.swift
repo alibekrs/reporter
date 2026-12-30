@@ -1488,6 +1488,7 @@ final class Tour {
     /// Талисман: нажать, в блокноте — значок нужной формы, дождаться формы.
     private func tapAdd(_ add: XCUIElement, opens title: String, _ page: String) -> Bool {
         let item = ["Выдача": "Выдать картридж"][title] ?? title          // значок называется как форма
+        print("РАЗБОР рамка робота: \(add.frame)")
         add.tap()
         let q = app.buttons.matching(NSPredicate(format: "label == %@", item))
         let opened = app.buttons.matching(NSPredicate(format: "label == %@", "Закрыть быстрые действия"))
@@ -1497,8 +1498,11 @@ final class Tour {
             button = visible(q)
             // касание по талисману на медленном симуляторе иногда теряется: меню так и не открылось — ещё раз
             if button == nil, i == 3, visible(opened) == nil {
-                print("РАЗБОР талисман: меню не открылось — нажимаем ещё раз")
-                add.tap()
+                print("РАЗБОР талисман: меню не открылось — нажимаем ещё раз, рамка \(add.frame)")
+                // по самому роботу: он в правом нижнем углу рамки, даже если её растянула подсказка
+                add.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -32, dy: -32)).tap()
+                pause(1.5)
+                print("РАЗБОР после касания по роботу меню открыто: \(visible(opened) != nil)")
             }
         }
         guard let button else {
