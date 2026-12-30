@@ -11,7 +11,7 @@ enum AppLock {
     static let graceKey = "lock.grace"
     static var grace: Int { UserDefaults.standard.object(forKey: graceKey) as? Int ?? 300 }
     static let pinLength = 4
-    private static let pinKey = "lock.pin"
+    static let pinKey = "lock.pin"
     private static let failsKey = "lock.fails"
     private static let maxFails = 5
 

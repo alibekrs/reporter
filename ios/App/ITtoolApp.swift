@@ -6,6 +6,10 @@ struct ITtoolApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate    // быстрые действия с иконки
     @StateObject private var store = Store()
 
+    #if DEBUG
+    init() { TestSeed.reset() }                  // до первого чтения настроек, входа и файла данных
+    #endif
+
     var body: some Scene {
         WindowGroup { RootView().environmentObject(store) }
     }

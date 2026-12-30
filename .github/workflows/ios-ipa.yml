@@ -69,8 +69,10 @@ jobs:
       fail-fast: false
       matrix:
         name: ${{ fromJSON(inputs.ios26 && '["ios27", "ios26"]' || '["ios27"]') }}
+        # каждая часть — на своей машине; сорвалась одна — gh run rerun --failed повторит только её
+        part: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["test1Start", "test2Lists", "test3Extras", "test4Life", "test5Lock", "test6SaveFailure"]') }}
     runs-on: ${{ matrix.name == 'ios26' && 'macos-26' || 'xcode-27' }}
-    timeout-minutes: 120               # медленная машина: проход ~55 мин + загрузка симулятора ~6 мин
+    timeout-minutes: 75                # часть ~10–20 мин, с одним повтором — вдвое дольше
     defaults:
       run:
         working-directory: ios
@@ -121,7 +123,6 @@ jobs:
       - name: UI tests
         run: |
           status=0
-          only="${{ inputs.only }}"
           mkdir -p "$RUNNER_TEMP/screens"
           # разбор зависаний: приложение полминуты подряд занимает процессор целиком или тест начал переспрашивать
           # экран («retry») — снимок стека приложения в артефакт (hang-N-cpuNN.txt)
@@ -142,7 +143,7 @@ jobs:
             done ) &
           watch=$!
           xcodebuild test -project ITtool.xcodeproj -scheme ITtool -destination "id=$UDID" \
-            ${only:+-only-testing:ITtoolUITests/TourTests/$only} \
+            -only-testing:ITtoolUITests/TourTests/${{ matrix.part }} -retry-tests-on-failure -test-iterations 2 \
             -resultBundlePath "$RUNNER_TEMP/ui.xcresult" CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
             > "$RUNNER_TEMP/ui.log" 2>&1 || status=$?
           kill "$watch" 2> /dev/null || true
@@ -151,7 +152,7 @@ jobs:
 
       - name: Splash frames
         # заставку XCUITest не ловит (ждёт, пока приложение успокоится) — запись экрана и лист кадров
-        if: always() && env.UDID != ''
+        if: always() && env.UDID != '' && matrix.part == 'test1Start'
         run: |
           mkdir -p "$RUNNER_TEMP/screens"
           xcrun simctl terminate "$UDID" com.google.ios.youtubemusic 2>/dev/null || true
@@ -175,5 +176,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screens-${{ matrix.name }}
+          name: screens-${{ matrix.name }}-${{ matrix.part }}
+          overwrite: true
           path: ${{ runner.temp }}/screens

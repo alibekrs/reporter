@@ -170,7 +170,7 @@ final class Store: ObservableObject {
     /// Данные до последнего удаления — для кнопки «Вернуть» на плашке.
     private var beforeDelete: LocalState?
 
-    private let file: URL = {
+    static let file: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("ittool.json")
@@ -184,15 +184,15 @@ final class Store: ObservableObject {
     static let deviceGroups = ["pcs", "monitors", "phones", "printers"]
 
     init() {
-        if FileManager.default.fileExists(atPath: file.path) {
+        if FileManager.default.fileExists(atPath: Store.file.path) {
             do {
-                state = try JSONDecoder().decode(LocalState.self, from: Data(contentsOf: file))
+                state = try JSONDecoder().decode(LocalState.self, from: Data(contentsOf: Store.file))
             } catch {
                 // не прочитался — откладываем копию, чтобы первое же сохранение не затёрло данные
-                let copy = file.deletingLastPathComponent()
+                let copy = Store.file.deletingLastPathComponent()
                     .appendingPathComponent("ittool-unreadable-\(Int(Date().timeIntervalSince1970)).json")
                 do {
-                    try FileManager.default.copyItem(at: file, to: copy)
+                    try FileManager.default.copyItem(at: Store.file, to: copy)
                     loadError = "Файл с данными не прочитался, его копия отложена. Восстановите данные из бэкапа: "
                         + "Настройки → «Восстановить из бэкапа»."
                 } catch {
@@ -217,6 +217,9 @@ final class Store: ObservableObject {
         purgeTrash()
         syncReminders()
         Position.current = positions
+        #if DEBUG
+        if TestSeed.mode == "full" { TestSeed.fill(self) }
+        #endif
         // приложение закрывают — дописываем то, что ещё в очереди на диск
         _ = NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil,
                                                    queue: nil) { _ in storeDisk.sync {} }
@@ -232,7 +235,7 @@ final class Store: ObservableObject {
     /// на каждую правку, и экран на это время замирал. Сами данные — снимок на момент правки.
     private func persist() {
         guard !frozen else { return }
-        let snapshot = state, url = file
+        let snapshot = state, url = Store.file
         #if DEBUG
         let broken = Store.saveBroken
         #else

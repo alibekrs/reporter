@@ -7,15 +7,29 @@ final class TourTests: XCTestCase {
         continueAfterFailure = true          // одна ошибка не обрывает проход — нужны все скриншоты
     }
 
-    /// Тёмная тема, как на телефоне: заставка, вкладки, «+» на каждой странице, заведение данных,
-    /// свайпы между страницами, быстрые кнопки главной, клавиатура, настройки.
-    @MainActor func test1Dark() { Tour(self, "dark").full() }
+    // Части не зависят друг от друга: каждая начинает со своих данных (TestSeed) и на CI идёт на своей машине.
+    // Одним проходом тур занимал час, и машине с 7 ГБ не хватало памяти — он обрывался на случайном шаге.
 
-    /// Светлая тема: все страницы с уже заведёнными данными.
-    @MainActor func test2Light() { Tour(self, "light").light() }
+    /// Чистая установка: заставка, погода, заведение данных, свайпы, быстрые кнопки главной.
+    @MainActor func test1Start() { Tour(self, "start").start() }
+
+    /// Шаблоны, настройки, длинный список.
+    @MainActor func test2Lists() { Tour(self, "lists").lists() }
+
+    /// Талисман, поиск, отмена удаления, просмотр отчёта, история, сводка, подразделения, напоминание.
+    @MainActor func test3Extras() { Tour(self, "extras").extras() }
+
+    /// Техника, сотрудники, корзина.
+    @MainActor func test4Life() { Tour(self, "life").life() }
+
+    /// Вход, бэкап, новое в 5.5, быстрые действия с иконки; потом светлая тема — вход уже включён.
+    @MainActor func test5Lock() {
+        Tour(self, "lock").lock()
+        Tour(self, "light").light()
+    }
 
     /// Данные не записываются на диск: плашка и «Повторить».
-    @MainActor func test3SaveFailure() { Tour(self, "save").saveFailure() }
+    @MainActor func test6SaveFailure() { Tour(self, "save").saveFailure() }
 
 }
 
@@ -49,8 +63,8 @@ final class Tour {
 
     // ── сценарии ────────────────────────────────────────────────────────────
 
-    func full() {
-        launch()
+    func start() {
+        launch(seed: "empty")
         for i in 0..<7 { shot("splash\(i)"); pause(0.5) }    // заставка по кадрам
         pause(1.5)
         shot("home")
@@ -62,14 +76,20 @@ final class Tour {
         carts()
         swipes()
         quick()
+    }
+
+    func lists() {
+        launch(seed: "empty")
+        pause(6)                                             // заставка
         templates()
         settings()
         longList()
-        extras()
     }
 
-    /// Нововведения 5.0. Идут последними: если шаг сорвётся, остальной проход уже снят.
-    private func extras() {
+    /// Нововведения 5.0.
+    func extras() {
+        launch(seed: "full")
+        pause(6)
         mascot()
         keepsTyped()
         search()
@@ -81,7 +101,26 @@ final class Tour {
         summary()
         units()
         reminder()
-        whatsNew51()
+    }
+
+    /// Нововведения 5.1: жизнь техники, сотрудники, корзина.
+    func life() {
+        launch(seed: "full")
+        pause(6)
+        devices()
+        printerCartridge()
+        fleet()
+        contacts()
+        onboarding()
+        dismissal()
+        trash()
+    }
+
+    func lock() {
+        launch(seed: "full")
+        pause(6)
+        security()
+        backupOptions()
         whatsNew55()
         iconAction()
     }
@@ -174,19 +213,6 @@ final class Tour {
             pause(1)
             shot("home-inwork")
         }
-    }
-
-    /// Нововведения 5.1: жизнь техники, сотрудники, корзина, защита, бэкап.
-    private func whatsNew51() {
-        devices()
-        printerCartridge()
-        fleet()
-        contacts()
-        onboarding()
-        dismissal()
-        trash()
-        security()
-        backupOptions()
     }
 
     /// Принтер с картриджем, датой покупки и гарантией → карточка устройства → передача другому сотруднику.
@@ -1107,7 +1133,7 @@ final class Tour {
     /// Запись на диск не удаётся: плашка висит и на другой вкладке, «Повторить» записывает и убирает её.
     func saveFailure() {
         app.launchEnvironment["REPORTER_SAVE_BROKEN"] = "1"
-        launch()
+        launch(seed: "empty")
         unlock("lock-launch", wait: 8)
         let retry = app.buttons["Повторить"]
         XCTAssertTrue(retry.waitForExistence(timeout: 15), "запись не удалась, а плашки нет")
@@ -1585,11 +1611,14 @@ final class Tour {
 
     // ── действия ────────────────────────────────────────────────────────────
 
-    private func launch() {
+    /// seed — с каких данных начать; без него приложение открывается с тем, что в нём есть.
+    private func launch(seed: String? = nil) {
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU"]
         app.launchEnvironment["REPORTER_TEST_KEY"] = Self.testKey
         app.launchEnvironment["REPORTER_WEATHER_DEMO"] = "1"     // погода без сети: сцены по касанию
+        app.launchEnvironment["REPORTER_SEED"] = seed
         app.launch()
+        app.launchEnvironment["REPORTER_SEED"] = nil         // повторное открытие данные не стирает
     }
 
     /// Листание страниц пальцем на 58% высоты: ниже карточки недели. На настройках там «Авто / Светлая / Тёмная» —
