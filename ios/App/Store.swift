@@ -154,6 +154,11 @@ final class Store: ObservableObject {
     @Published private(set) var today = Dates.text(Date())
     /// Что сказать при запуске, если файл данных не прочитался.
     @Published var loadError: String?
+    /// Последняя запись на диск не удалась: плашка висит, пока данные не запишутся.
+    @Published private(set) var saveError: String?
+    /// На диске не последняя правка. Отдельно от плашки: сбой в фоне (телефон заблокирован, файл под защитой)
+    /// её не показывает, а повтор при возвращении всё равно нужен.
+    private var unsaved = false
     /// Растёт при восстановлении из бэкапа: «Учёт» закрывает карточку со старыми данными.
     @Published private(set) var restores = 0
     /// Растёт при каждом удалении: плашка «Удалено» отсчитывает своё время заново, даже если уже висит.
@@ -205,6 +210,9 @@ final class Store: ObservableObject {
             if Store.giveIds(&state.employees[i]) { fresh = true }
         }
         if Store.giveIds(&state.storeroom) { fresh = true }
+        #if DEBUG
+        if Store.saveBroken { fresh = true }
+        #endif
         if fresh { persist() }
         purgeTrash()
         syncReminders()
@@ -225,13 +233,57 @@ final class Store: ObservableObject {
     private func persist() {
         guard !frozen else { return }
         let snapshot = state, url = file
-        storeDisk.async {
-            // данные — только в телефоне, поэтому пишем атомарно, чтобы сбой не оставил пол-файла
-            if let data = try? JSONEncoder().encode(snapshot) {
-                try? data.write(to: url, options: [.atomic, .completeFileProtection])
+        #if DEBUG
+        let broken = Store.saveBroken
+        #else
+        let broken = false
+        #endif
+        storeDisk.async { [weak self] in
+            var failure: Error?
+            do {
+                if broken { throw CocoaError(.fileWriteOutOfSpace) }
+                // данные — только в телефоне, поэтому пишем атомарно, чтобы сбой не оставил пол-файла
+                try JSONEncoder().encode(snapshot).write(to: url, options: [.atomic, .completeFileProtection])
+            } catch { failure = error }
+            // главная очередь, а не Task: итоги приходят в том же порядке, что и записи
+            let result = failure
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                MainActor.assumeIsolated { self.saved(result) }
             }
         }
     }
+
+    private func saved(_ failure: Error?) {
+        unsaved = failure != nil
+        guard let failure else {
+            if saveError != nil { withAnimation(.snappy) { saveError = nil } }
+            return
+        }
+        guard UIApplication.shared.applicationState != .background else { return }
+        let full = (failure as? CocoaError)?.code == .fileWriteOutOfSpace
+        let text = full ? "Правки не сохраняются: в iPhone кончилось место. Освободите его и нажмите «Повторить»."
+            : "Правки не сохраняются. Не закрывайте приложение и нажмите «Повторить»."
+        if saveError != text { withAnimation(.snappy) { saveError = text } }
+    }
+
+    /// Приложение снова на экране: дописать то, что не записалось.
+    func saveIfNeeded() {
+        if unsaved { persist() }
+    }
+
+    /// Кнопка «Повторить» на плашке.
+    func retrySave() {
+        #if DEBUG
+        Store.saveBroken = false
+        #endif
+        persist()
+    }
+
+    #if DEBUG
+    /// Тур: запись «не удаётся», пока не нажмут «Повторить».
+    private static var saveBroken = ProcessInfo.processInfo.environment["REPORTER_SAVE_BROKEN"] != nil
+    #endif
 
     /// Дождаться записи на диск: приложение уходит в фон, где его могут выгрузить.
     func flush() { storeDisk.sync {} }

@@ -117,6 +117,15 @@ struct RootView: View {
             }
             .errorAlert($failure)
         }
+        .overlay(alignment: .bottom) {
+            // над талисманом: сверху плашка закрыла бы «Сохранить» в карточке сотрудника
+            if let text = store.saveError, !keyboard, !menu {
+                SaveFailure(text: text) { store.retrySave() }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 2 + GlassTabBar.height + 8 + MascotMenu.size + 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
         .toast($note)
         .fontDesign(Theme.current.mono ? .monospaced : nil)
         .dynamicTypeSize(RootView.typeSizes(fontSize))
@@ -145,6 +154,7 @@ struct RootView: View {
         }
         .task(id: phase) {
             guard phase == .active else { return }
+            store.saveIfNeeded()                  // в фоне запись могла не удаться
             store.refreshToday()                  // приложение могло пролежать в памяти до нового дня
             applyTheme(theme)
             await store.backup()                  // по расписанию, при открытии приложения
@@ -951,6 +961,30 @@ struct ErrorBanner: ViewModifier {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
         .feel(.error, trigger: error) { _, new in new != nil }
+    }
+}
+
+/// Данные не записались на диск. Не окно, а плашка: окно не открывается поверх листов и закрывается одним нажатием.
+struct SaveFailure: View {
+    let text: String
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+            Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: retry) {
+                Text("Повторить").font(.subheadline.bold()).foregroundStyle(Color(hex: 0xB91C1C))
+                    .fixedSize()
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(.white, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .background(Color(hex: 0xB91C1C), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .onAppear { AccessibilityNotification.Announcement(text).post() }
     }
 }
 

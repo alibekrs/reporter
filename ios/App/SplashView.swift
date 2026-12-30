@@ -9,7 +9,6 @@ struct SplashView: View {
     let opening: () -> Void
     let done: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
     @State private var opened = false
     @State private var finished = false
@@ -28,8 +27,8 @@ struct SplashView: View {
         .accessibilityElement()
         .accessibilityLabel("ITdesk")
         .onAppear {
-            // «Уменьшить движение»: сразу готовая картинка, потом раскрытие
-            if reduceMotion { start = Date().addingTimeInterval(-SplashArt.calm) }
+            // «Уменьшить движение» (в iPhone или в наших настройках): сразу готовая картинка, потом раскрытие
+            if Motion.reduced { start = Date().addingTimeInterval(-SplashArt.calm) }
         }
         .task(id: start) {
             // ждём от start: при пропуске start сдвигается, задача перезапускается и ждёт заново

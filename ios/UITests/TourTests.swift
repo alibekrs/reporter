@@ -14,6 +14,9 @@ final class TourTests: XCTestCase {
     /// Светлая тема: все страницы с уже заведёнными данными.
     @MainActor func test2Light() { Tour(self, "light").light() }
 
+    /// Данные не записываются на диск: плашка и «Повторить».
+    @MainActor func test3SaveFailure() { Tour(self, "save").saveFailure() }
+
 }
 
 @MainActor
@@ -1099,6 +1102,23 @@ final class Tour {
         checkBar()
         open("Настройки")
         tapFirst(app.buttons.matching(NSPredicate(format: "label == %@", "Авто")), "сегмент «Авто»")
+    }
+
+    /// Запись на диск не удаётся: плашка висит и на другой вкладке, «Повторить» записывает и убирает её.
+    func saveFailure() {
+        app.launchEnvironment["REPORTER_SAVE_BROKEN"] = "1"
+        launch()
+        unlock("lock-launch", wait: 8)
+        let retry = app.buttons["Повторить"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 15), "запись не удалась, а плашки нет")
+        pause(1)
+        shot("save-failed")
+        open("Учёт")
+        XCTAssertTrue(retry.isHittable, "плашка о сбое записи пропала на другой вкладке")
+        shot("save-failed-assets")
+        retry.tap()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 10), "данные записались, а плашка висит")
+        shot("save-ok")
     }
 
     private func assets() {
