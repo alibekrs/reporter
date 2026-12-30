@@ -323,6 +323,7 @@ struct MascotMenu: View {
     /// Слова робота — рядом с кнопкой, а не внутри неё: внутри они растягивали её рамку, и нажатие уходило мимо.
     private var speech: some View {
         Color.clear
+            .frame(width: Self.size, height: Self.size)       // иначе растянется до размера капель, и подсказка уедет за край
             .overlay(alignment: .topTrailing) {
                 if !greeted && shown && !open {
                     label("Нажми на меня — быстрые действия").offset(x: -6, y: -40)
