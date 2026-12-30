@@ -203,6 +203,7 @@ struct MascotMenu: View {
             ForEach(Array(Self.items.enumerated()), id: \.element) { i, item in bubble(item, i) }
             tray
             bot
+            speech
         }
         .frame(width: Self.size, height: Self.size)
         .onChange(of: greet, initial: true) { _, on in if on { Task { await waving() } } }
@@ -311,6 +312,17 @@ struct MascotMenu: View {
             .accessibilityLabel(open ? "Закрыть быстрые действия" : "Быстрые действия")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { toggle() }
+            .scaleEffect(shown ? 1 : 0.2)
+            .opacity(shown ? 1 : 0)
+            .animation(.spring(response: 0.45, dampingFraction: 0.65), value: shown)
+            .allowsHitTesting(shown)
+            .accessibilityHidden(!shown)
+            .task { await blinking() }
+    }
+
+    /// Слова робота — рядом с кнопкой, а не внутри неё: внутри они растягивали её рамку, и нажатие уходило мимо.
+    private var speech: some View {
+        Color.clear
             .overlay(alignment: .topTrailing) {
                 if !greeted && shown && !open {
                     label("Нажми на меня — быстрые действия").offset(x: -6, y: -40)
@@ -318,12 +330,8 @@ struct MascotMenu: View {
                     label(remark).offset(x: -6, y: -40)          // робот говорит о погоде
                 }
             }
-            .scaleEffect(shown ? 1 : 0.2)
-            .opacity(shown ? 1 : 0)
             .animation(.spring(response: 0.45, dampingFraction: 0.65), value: shown)
-            .allowsHitTesting(shown)
-            .accessibilityHidden(!shown)
-            .task { await blinking() }
+            .allowsHitTesting(false)
     }
 
     private var mood: PixelBot.Mood {

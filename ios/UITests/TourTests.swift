@@ -1477,6 +1477,7 @@ final class Tour {
         XCTAssertLessThanOrEqual(f.maxY, bar.minY - 4, "\(page): «+» заходит на нижнюю панель: \(f), панель \(bar)")
         XCTAssertTrue(screen.contains(f), "\(page): «+» не помещается на экране: \(f)")
         XCTAssertGreaterThanOrEqual(f.width, 44, "\(page): «+» слишком маленькая: \(f)")
+        XCTAssertLessThanOrEqual(f.width, 80, "\(page): рамку робота растянула подсказка: \(f)")
         return add
     }
 
